@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-mukta), system-ui, sans-serif;
+  --color-ink: #10252b;      /* text */
+  --color-hill: #0b4f4a;     /* main green */
+  --color-frost: #e3f1f4;    /* cold-chain light blue */
+  --color-paper: #f4f7f6;    /* page background */
+  --color-signal: #c62f2f;   /* emergency / expiry only */
+  --color-line: #d5dedd;     /* borders */
+}
+
+@layer base {
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid #0b4f4a;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .field {
+    @apply w-full rounded-md border border-line bg-white px-3 py-2.5 text-base focus:border-hill;
+  }
+  .label {
+    @apply mb-1 block text-sm font-semibold;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center rounded-md bg-hill px-4 py-2.5 font-semibold text-white transition-colors hover:bg-ink disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center rounded-md border border-hill px-4 py-2.5 font-semibold text-hill transition-colors hover:bg-frost disabled:opacity-50;
+  }
+}
