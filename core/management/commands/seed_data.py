@@ -1,179 +1,110 @@
 from datetime import timedelta
+
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from core.models import User, HealthPost, RoadEdge, Medicine, StockBatch, MedicineRequest
+
+from core.models import (User, HealthPost, Medicine, StockBatch,
+                         MedicineRequest, DeliveryRoute, RoadLink)
 
 
 class Command(BaseCommand):
-    help = "Seeds RuralConnect database with sample Sindhupalchok Nepal health post data"
+    help = 'Add sample data (Sindhupalchok health posts, stock, requests)'
 
-    def handle(self, *args, **kwargs):
-        self.stdout.write("Seeding RuralConnect database...")
+    def add_arguments(self, parser):
+        # --reset deletes ALL old data (including users) before adding sample data
+        parser.add_argument('--reset', action='store_true')
 
-        # 1. Create Admin User
-        admin_user, created = User.objects.get_or_create(
-            username='admin',
-            defaults={
-                'email': 'admin@ruralconnect.gov.np',
-                'first_name': 'District',
-                'last_name': 'Officer',
-                'role': 'ADMIN',
-                'phone': '9841000001',
-                'is_staff': True,
-                'is_superuser': True,
-            }
-        )
-        if created:
-            admin_user.set_password('admin123')
-            admin_user.save()
+    def handle(self, *args, **options):
+        if options['reset']:
+            for model in (MedicineRequest, DeliveryRoute, StockBatch, Medicine,
+                          RoadLink, HealthPost, User):
+                model.objects.all().delete()
+            self.stdout.write('Old data deleted.')
 
-        # 2. Create District Hospital Depot
-        depot, _ = HealthPost.objects.get_or_create(
-            name='Chautara District Hospital',
-            defaults={
-                'municipality': 'Chautara Sangachokgadhi',
-                'latitude': 27.7716,
-                'longitude': 85.7161,
-                'contact_number': '011-620100',
-                'is_depot': True,
-            }
-        )
+        today = timezone.localdate()
 
-        # 3. Create Rural Health Posts + Users
-        hp_data = [
-            ('nawalpur_hp', 'Nawalpur Health Post', 'Indrawati', 27.8105, 85.6472, '9841111101'),
-            ('melamchi_hp', 'Melamchi Primary Health Center', 'Melamchi', 27.8286, 85.5736, '9841111102'),
-            ('jalbire_hp', 'Jalbire Primary Health Center', 'Balephi', 27.8075, 85.7747, '9841111103'),
-            ('barhabise_hp', 'Barhabise Primary Health Center', 'Barhabise', 27.7875, 85.8994, '9841111104'),
-            ('tatopani_hp', 'Tatopani Health Post', 'Bhotekoshi', 27.9497, 85.9481, '9841111105'),
+        # ---------- 1. Admin ----------
+        if not User.objects.filter(username='admin').exists():
+            User.objects.create_superuser('admin', 'admin@ruralconnect.np', 'admin123',
+                                          first_name='District Logistics Officer')
+
+        # ---------- 2. Health posts (sample coordinates, approximate) ----------
+        posts = [
+            ('HP01', 'melamchi',    'Melamchi Health Post',    27.8333, 85.5667),
+            ('HP02', 'bahrabise',   'Bahrabise Health Post',   27.7833, 85.8917),
+            ('HP03', 'tarkeghyang', 'Tarkeghyang Health Post', 28.0000, 85.5500),
+            ('HP04', 'tatopani',    'Tatopani Health Post',    27.9333, 85.9500),
+            ('HP05', 'thangpalkot', 'Thangpalkot Health Post', 27.8000, 85.6500),
+            ('HP06', 'jalbire',     'Jalbire Health Post',     27.8200, 85.7900),
         ]
-
-        posts = {'Chautara District Hospital': depot}
-        for uname, name, muni, lat, lng, phone in hp_data:
-            hp_user, u_created = User.objects.get_or_create(
-                username=uname,
-                defaults={
-                    'email': f'{uname}@ruralconnect.gov.np',
-                    'role': 'HEALTH_POST',
-                    'phone': phone,
-                }
-            )
-            if u_created:
-                hp_user.set_password('health123')
-                hp_user.save()
-
+        post_obj = {}
+        for code, username, name, lat, lng in posts:
+            user, _ = User.objects.get_or_create(
+                username=username, defaults={'role': 'HEALTHPOST', 'phone': '9800000000'})
+            user.set_password('post1234')
+            user.save()
             hp, _ = HealthPost.objects.get_or_create(
-                name=name,
-                defaults={
-                    'user': hp_user,
-                    'municipality': muni,
-                    'latitude': lat,
-                    'longitude': lng,
-                    'contact_number': phone,
-                    'is_depot': False,
-                }
-            )
-            posts[name] = hp
+                user=user,
+                defaults={'code': code, 'name': name, 'address': 'Sindhupalchok',
+                          'latitude': lat, 'longitude': lng, 'contact': '9800000000'})
+            post_obj[code] = hp
 
-        # 4. Create Road Graph Edges (Distance km & Mountain Drive Time hrs)
-        edges = [
-            ('Chautara District Hospital', 'Nawalpur Health Post', 16.0, 0.8),
-            ('Nawalpur Health Post', 'Melamchi Primary Health Center', 14.0, 0.7),
-            ('Chautara District Hospital', 'Jalbire Primary Health Center', 18.0, 0.9),
-            ('Jalbire Primary Health Center', 'Barhabise Primary Health Center', 24.0, 1.2),
-            ('Chautara District Hospital', 'Barhabise Primary Health Center', 34.0, 1.5),
-            ('Barhabise Primary Health Center', 'Tatopani Health Post', 26.0, 1.5),
-            ('Nawalpur Health Post', 'Jalbire Primary Health Center', 20.0, 1.1),
+        # ---------- 3. Road graph (sample distances in km) ----------
+        links = [
+            ('HOSP', 'HP01', 38), ('HOSP', 'HP02', 40), ('HOSP', 'HP05', 14),
+            ('HOSP', 'HP06', 18), ('HP05', 'HP06', 10), ('HP05', 'HP01', 30),
+            ('HP01', 'HP03', 32), ('HP06', 'HP02', 22), ('HP02', 'HP04', 34),
         ]
+        for a, b, km in links:
+            RoadLink.objects.get_or_create(from_code=a, to_code=b, defaults={'distance_km': km})
 
-        for src_name, dst_name, dist, hrs in edges:
-            src = posts[src_name]
-            dst = posts[dst_name]
-            RoadEdge.objects.get_or_create(
-                source=src,
-                destination=dst,
-                defaults={'distance_km': dist, 'travel_time_hours': hrs}
-            )
-
-        # 5. Create Medicines & Vaccines
-        med_data = [
-            ('BCG Vaccine', 'VACCINE', 'Vials', True, 'Tuberculosis vaccine for newborns'),
-            ('Measles-Rubella (MR) Vaccine', 'VACCINE', 'Vials', True, 'Cold-chain required vaccine'),
-            ('Oral Rehydration Salts (ORS)', 'MEDICINE', 'Packets', False, 'Emergency diarrhea treatment'),
-            ('Paracetamol 500mg', 'MEDICINE', 'Strips', False, 'Fever and pain relief'),
-            ('Amoxicillin 250mg', 'MEDICINE', 'Strips', False, 'Essential antibiotic'),
+        # ---------- 4. Medicines ----------
+        items = [
+            ('BCG Vaccine', 'VACCINE', True, 'vials'),
+            ('Measles-Rubella Vaccine', 'VACCINE', True, 'vials'),
+            ('Pentavalent Vaccine', 'VACCINE', True, 'vials'),
+            ('Paracetamol 500mg', 'MEDICINE', False, 'tablets'),
+            ('ORS Packet', 'MEDICINE', False, 'packets'),
+            ('Amoxicillin 250mg', 'MEDICINE', False, 'capsules'),
+            ('Zinc Tablet', 'MEDICINE', False, 'tablets'),
         ]
+        med = {}
+        for name, cat, cold, unit in items:
+            med[name], _ = Medicine.objects.get_or_create(
+                name=name, defaults={'category': cat, 'is_cold_chain': cold, 'unit': unit})
 
-        meds = {}
-        for m_name, cat, unit, cold, desc in med_data:
-            med, _ = Medicine.objects.get_or_create(
-                name=m_name,
-                defaults={
-                    'category': cat,
-                    'unit': unit,
-                    'is_cold_chain': cold,
-                    'description': desc,
-                }
-            )
-            meds[m_name] = med
-
-        # 6. Create Stock Batches (Safe + Near-Expiry for Testing Shelf-Life Filter)
-        today = timezone.now().date()
+        # ---------- 5. Stock batches (days = days until expiry) ----------
         batches = [
-            ('BCG Vaccine', 'BCG-2026-01', 200, today + timedelta(days=365)),
-            ('BCG Vaccine', 'BCG-2025-OLD', 50, today + timedelta(days=90)),  # < 6 months (Blocked!)
-            ('Measles-Rubella (MR) Vaccine', 'MR-2026-05', 180, today + timedelta(days=400)),
-            ('Oral Rehydration Salts (ORS)', 'ORS-2026-11', 500, today + timedelta(days=500)),
-            ('Paracetamol 500mg', 'PCM-2026-08', 600, today + timedelta(days=450)),
-            ('Amoxicillin 250mg', 'AMX-2026-03', 300, today + timedelta(days=300)),
+            ('BCG Vaccine',            'BCG-2601', 200, 400),
+            ('Measles-Rubella Vaccine', 'MR-2601',  150, 300),
+            ('Measles-Rubella Vaccine', 'MR-2501',   80,  60),   # near expiry (blocked)
+            ('Pentavalent Vaccine',    'PENTA-2601', 120, 365),
+            ('Paracetamol 500mg',      'PCM-2601', 5000, 700),
+            ('Paracetamol 500mg',      'PCM-2501', 2000, 120),   # near expiry (blocked)
+            ('ORS Packet',             'ORS-2601', 1500, 500),
+            ('Amoxicillin 250mg',      'AMX-2601', 2500, 450),
+            ('Zinc Tablet',            'ZNC-2601', 3000, 600),
         ]
-
-        for m_name, b_no, qty, exp in batches:
+        for name, batch_no, qty, days in batches:
             StockBatch.objects.get_or_create(
-                batch_number=b_no,
-                defaults={
-                    'medicine': meds[m_name],
-                    'quantity': qty,
-                    'expiry_date': exp,
-                    'added_by': admin_user,
-                }
-            )
+                medicine=med[name], batch_no=batch_no,
+                defaults={'quantity': qty, 'expiry_date': today + timedelta(days=days)})
 
-        # 7. Create Sample Medicine Requests (Only if none exist yet)
-        if MedicineRequest.objects.count() == 0:
-            MedicineRequest.objects.create(
-                health_post=posts['Tatopani Health Post'],
-                medicine=meds['Oral Rehydration Salts (ORS)'],
-                quantity=100,
-                urgency='EMERGENCY',
-                status='APPROVED',
-                notes='Acute diarrhea outbreak reported near border area.'
-            )
-            MedicineRequest.objects.create(
-                health_post=posts['Melamchi Primary Health Center'],
-                medicine=meds['BCG Vaccine'],
-                quantity=40,
-                urgency='NORMAL',
-                status='APPROVED',
-                notes='Monthly immunization schedule.'
-            )
-            MedicineRequest.objects.create(
-                health_post=posts['Barhabise Primary Health Center'],
-                medicine=meds['Measles-Rubella (MR) Vaccine'],
-                quantity=50,
-                urgency='EMERGENCY',
-                status='APPROVED',
-                notes='Urgent measles vaccination drive.'
-            )
-            MedicineRequest.objects.create(
-                health_post=posts['Jalbire Primary Health Center'],
-                medicine=meds['Paracetamol 500mg'],
-                quantity=80,
-                urgency='NORMAL',
-                status='PENDING',
-                notes='Routine monthly stock replenishment.'
-            )
+        # ---------- 6. Sample requests ----------
+        if not MedicineRequest.objects.exists():
+            requests = [
+                ('HP03', 'BCG Vaccine',            40, 'EMERGENCY', 'APPROVED'),
+                ('HP04', 'Measles-Rubella Vaccine', 30, 'EMERGENCY', 'APPROVED'),
+                ('HP01', 'ORS Packet',             200, 'NORMAL',    'APPROVED'),
+                ('HP02', 'Paracetamol 500mg',      500, 'NORMAL',    'PENDING'),
+                ('HP05', 'Zinc Tablet',            300, 'NORMAL',    'PENDING'),
+                ('HP06', 'Amoxicillin 250mg',      250, 'EMERGENCY', 'PENDING'),
+            ]
+            for code, mname, qty, urgency, status in requests:
+                MedicineRequest.objects.create(
+                    health_post=post_obj[code], medicine=med[mname],
+                    quantity=qty, urgency=urgency, status=status)
 
-        self.stdout.write(self.style.SUCCESS("Seed data created successfully!"))
-        self.stdout.write("Admin Login     -> username: admin | pass: admin123")
-        self.stdout.write("HealthPost Login-> username: melamchi_hp | pass: health123")
+        self.stdout.write(self.style.SUCCESS('Sample data added.'))
+        self.stdout.write('Admin login: admin / admin123')
+        self.stdout.write('Health post login: melamchi / post1234 (same password for all)')
